@@ -427,11 +427,8 @@ def load_audio(
         pass
     if sample_rate != target_sample_rate:
         if current_platform.supports_torchaudio_resample():
-            audio = torchaudio.functional.resample(
-                audio,
-                int(sample_rate),
-                target_sample_rate,
-                **dict(resample_kwargs or {}),
+            audio = cached_resample(
+                audio, int(sample_rate), target_sample_rate, resample_kwargs
             )
         else:
             waveform_np = audio.cpu().numpy()
