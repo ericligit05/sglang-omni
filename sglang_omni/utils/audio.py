@@ -281,11 +281,49 @@ def cached_resample(
             waveform.device,
             waveform.dtype,
         )
-        return torchaudio.functional.functional._apply_sinc_resample_kernel(  # noqa: leading-underscore  # upstream spelling, or the public name is already taken
-            waveform, orig_freq, new_freq, gcd, kernel, width
-        )
+        if waveform.device.type == "cpu" and waveform.is_floating_point():
+            return polyphase_resample(
+                waveform, orig_freq // gcd, new_freq // gcd, kernel, width
+            )
+        else:
+            return torchaudio.functional.functional._apply_sinc_resample_kernel(  # noqa: leading-underscore  # upstream spelling, or the public name is already taken
+                waveform, orig_freq, new_freq, gcd, kernel, width
+            )
     except (AttributeError, TypeError, RuntimeError):
         return torchaudio.functional.resample(waveform, orig_freq, new_freq, **kwargs)
+
+
+def polyphase_resample(
+    waveform: torch.Tensor,
+    orig_freq: int,
+    new_freq: int,
+    kernel: torch.Tensor,
+    width: int,
+) -> torch.Tensor:
+    """torchaudio's sinc resample, computed as one matmul over strided windows.
+
+    orig_freq and new_freq are already divided by their gcd. torchaudio runs the
+    same filter as a strided conv1d, which on CPU goes to oneDNN; oneDNN builds a
+    primitive for every new input length, so a request clip of a new length pays
+    for that build. Each output sample is the dot product of one window of
+    padded input with one filter phase, which is what the matmul computes.
+    """
+    # note (ericligit05): the dot products sum in a different order than oneDNN's conv1d, so results can differ from torchaudio's in the last float bit.
+    shape = waveform.shape
+    flat = waveform.reshape(-1, shape[-1])
+    length = flat.shape[-1]
+    padded = torch.nn.functional.pad(flat, (width, width + orig_freq))
+    taps = kernel.shape[-1]
+    frames = (padded.shape[-1] - taps) // orig_freq + 1
+    windows = padded.as_strided(
+        (padded.shape[0], frames, taps), (padded.stride(0), orig_freq, 1)
+    )
+    resampled = torch.matmul(windows, kernel.reshape(new_freq, taps).t())
+    target_length = int(
+        torch.ceil(torch.as_tensor(new_freq * length / orig_freq)).item()
+    )
+    resampled = resampled.reshape(flat.shape[0], -1)[..., :target_length]
+    return resampled.reshape(shape[:-1] + resampled.shape[-1:])
 
 
 def decode_audio_data_uri(value: str) -> bytes | None:
