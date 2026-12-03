@@ -303,10 +303,11 @@ def polyphase_resample(
     """torchaudio's sinc resample, computed as one matmul over strided windows.
 
     orig_freq and new_freq are already divided by their gcd. torchaudio runs the
-    same filter as a strided conv1d, which on CPU goes to oneDNN and is slow on a
-    clip length it has not seen before, and every upload has a new length. Each
-    output sample is the dot product of one window of padded input with one filter
-    phase, which is what the matmul computes.
+    same filter as a strided conv1d, which on CPU goes to oneDNN. oneDNN creates
+    new primitives on every call and is slower still on a clip length it has not
+    seen, and every upload has a new length. Each output sample is the dot product
+    of one window of padded input with one filter phase, which is what the matmul
+    computes.
     """
     # note (ericligit05): the dot products sum in a different order than oneDNN's conv1d, so results can differ from torchaudio's in the last float bit.
     shape = waveform.shape
