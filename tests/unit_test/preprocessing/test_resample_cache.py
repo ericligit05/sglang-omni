@@ -42,7 +42,7 @@ def test_keeps_leading_dimensions():
 
 
 def test_cpu_path_does_not_run_conv1d(monkeypatch):
-    # oneDNN builds a conv1d primitive for every new input length, which each request clip pays for.
+    # oneDNN's conv1d is slow on a clip length it has not seen, and every upload has a new length.
     def no_conv1d(*args, **kwargs):
         raise AssertionError("cached_resample ran conv1d on CPU")
 
