@@ -172,7 +172,10 @@ class MiniCPMWhisperEncoder(nn.Module):
             hidden_states = hidden_states[:, :, :-suffix_rows]
         else:
             pass
-        hidden_states = hidden_states.permute(0, 2, 1)
+        # note (ericligit05): elementwise ops keep their first input's strides, so a
+        # permuted view here would leave every residual add and LayerNorm input of all
+        # encoder layers in the conv's [B, C, T] layout.
+        hidden_states = hidden_states.permute(0, 2, 1).contiguous()
 
         if positions is None:
             embed_pos = self.embed_positions.weight[: hidden_states.shape[1]]

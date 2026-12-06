@@ -439,3 +439,16 @@ def test_audio_batch_budget_accounts_for_padding() -> None:
     batch = scheduler.collect_batch(messages[0])
 
     assert [message.request_id for message in batch] == ["long", "short"]
+
+
+def test_encoder_layers_see_contiguous_hidden_states() -> None:
+    """The conv output is permuted to [B, T, C] once, not carried as a strided view through every layer."""
+    encoder = MiniCPMWhisperEncoder(small_whisper_config()).eval()
+    layouts = []
+    for target in [*encoder.layers, encoder.layer_norm]:
+        target.register_forward_pre_hook(
+            lambda module, args: layouts.append(args[0].is_contiguous())
+        )
+    with torch.no_grad():
+        encoder(torch.randn(2, 80, 64), None)
+    assert layouts == [True] * (len(encoder.layers) + 1)
