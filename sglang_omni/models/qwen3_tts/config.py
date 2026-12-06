@@ -133,11 +133,32 @@ class Qwen3TTSPipelineConfig(PipelineConfig):
             env_defaults["HIPBLASLT_WORKSPACE_SIZE"] = ROCM_HIPBLASLT_WORKSPACE_KIB
         else:
             pass
+        omp_written = "OMP_NUM_THREADS" in env_defaults or any(
+            "OMP_NUM_THREADS" in stage.env
+            for stage in self.stages
+            if stage_process_name(stage) == process
+        )
+        if (
+            stage_name == "preprocessing"
+            and self.preprocessing_in_own_process()
+            and not self.preprocessing_frontend_on_host()
+            and not omp_written
+        ):
+            # note (ericligit05): a frontend on an accelerator leaves its request workers only small host ops, where a full OpenMP team spins for cores and adds no throughput.
+            env_defaults["OMP_NUM_THREADS"] = "1"
+        else:
+            pass
         return env_defaults
 
     def preprocessing_in_own_process(self) -> bool:
         stages = {stage.name: stage for stage in self.stages}
         return stages["preprocessing"].process != stages["tts_engine"].process
+
+    def preprocessing_frontend_on_host(self) -> bool:
+        device = self.stage_named("preprocessing").factory.device
+        return current_platform.is_cpu() or (
+            device is not None and device.strip().lower().startswith("cpu")
+        )
 
     def stage_factory_kwargs(self, stage_name: str) -> Qwen3TTSStageFactoryKwargs:
         kwargs: Qwen3TTSStageFactoryKwargs = {}
