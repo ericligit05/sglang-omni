@@ -230,7 +230,10 @@ class ArkAudioTower(nn.Module):
         else:
             pass
         inputs_embeds = F.gelu(self.conv2(inputs_embeds))
-        inputs_embeds = inputs_embeds.permute(0, 2, 1)  # [B, T_down, D]
+        # note (ericligit05): elementwise ops keep their first input's strides, so a
+        # permuted view here would leave every residual add and LayerNorm input of all
+        # encoder layers in the conv's [B, C, T] layout.
+        inputs_embeds = inputs_embeds.permute(0, 2, 1).contiguous()  # [B, T_down, D]
         frame_mask = None
         sdpa_mask = None
         if input_frame_mask is not None:

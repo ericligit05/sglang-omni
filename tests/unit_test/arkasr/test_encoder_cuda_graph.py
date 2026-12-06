@@ -317,3 +317,19 @@ def test_pinned_attention_limit_leaves_costlier_buckets_eager() -> None:
     assert runner.run(single, [40]) is not None
     pair = torch.randn(2, 8, 40, device=device, dtype=encoder.dtype)
     assert runner.run(pair, [40, 40]) is None
+
+
+@pytest.mark.parametrize("masked", [False, True])
+def test_audio_tower_layers_see_contiguous_hidden_states(masked: bool) -> None:
+    """The conv output is permuted to [B, T, D] once, not carried as a strided view through every layer."""
+    tower = ArkAudioMLPAdapter(tiny_config()).whisper.eval()
+    layouts = []
+    for layer in tower.layers:
+        layer.register_forward_pre_hook(
+            lambda module, args: layouts.append(args[0].is_contiguous())
+        )
+    features = torch.randn(2, 8, 16)
+    attention_mask = torch.ones(2, 16, dtype=torch.bool) if masked else None
+    with torch.no_grad():
+        tower(features, attention_mask=attention_mask)
+    assert layouts == [True] * len(tower.layers)
