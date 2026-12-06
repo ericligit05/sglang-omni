@@ -24,7 +24,7 @@ Pipeline startup defaults to `mem_fraction_static=0.50` on NPU and `0.85` elsewh
 
 NPU decode graphs are disabled by default so Whisper can use the existing attention backend with ordinary decode. Prefill graph and compilation settings are preserved. Explicit graph overrides retain their precedence, but re-enabling NPU decode graphs is outside the validated scope. Ordinary decode can reduce throughput.
 
-The encoder uses NPU SDPA; the encoder CUDA Graph and optional dense-prefill optimizations described below apply to CUDA only.
+The encoder uses NPU SDPA; the encoder CUDA Graph and the dense prefill CUDA Graph described below apply to CUDA only.
 
 ## Server Configuration
 
@@ -102,6 +102,20 @@ stages:
   asr:
     engine:
       cuda_graph_backend_prefill: disabled
+```
+
+## Dense Prefill CUDA Graph
+
+On CUDA, Whisper also captures its whole decoder prefill as one CUDA Graph per batch size. A prefill batch replays it
+when every request has the default four-token prompt, no cached prefix and full encoder states, which is the shape of
+ordinary transcription and translation. Any other batch, for example one with timestamps, a longer prompt or logprobs,
+uses the breakable graph above. To turn it off:
+
+```yaml
+stages:
+  asr:
+    factory:
+      enable_dense_prefill_cuda_graph: false
 ```
 
 ## Prefill Coalescing
