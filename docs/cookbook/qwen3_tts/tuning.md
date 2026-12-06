@@ -130,7 +130,7 @@ sgl-omni serve \
   --vocoder.gpu_memory_fraction 0.12
 ```
 
-`--vocoder.process vocoder` composes with it (lower `tts_engine` to 0.72 and give the vocoder 0.15). Six SeedTTS samples at a fixed seed produced identical PCM in both layouts; the extra process costs its CUDA context plus the frontend weights.
+`--vocoder.process vocoder` composes with it (lower `tts_engine` to 0.72 and give the vocoder 0.15). Six SeedTTS samples at a fixed seed produced identical PCM in both layouts; the extra process costs its CUDA context plus the frontend weights. With the frontend on the GPU, its process runs one OpenMP thread unless `OMP_NUM_THREADS` is set for it, because its request workers otherwise keep a full OpenMP team spinning on small host ops.
 
 ## Codec decoding defaults
 

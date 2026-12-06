@@ -358,3 +358,67 @@ def test_vocoder_shares_the_engine_speech_tokenizer_only_on_its_cache_entry(
         factory_kwargs["shares_engine_speech_tokenizer"]
         is shares_engine_speech_tokenizer
     )
+
+
+@pytest.mark.parametrize(
+    ("preprocessing_process", "written_env", "pipeline_env", "expected_omp"),
+    [
+        ("tts_frontend", {}, {}, "1"),
+        ("tts_frontend", {"OMP_NUM_THREADS": "4"}, {}, "4"),
+        ("tts_frontend", {}, {"OMP_NUM_THREADS": "4"}, "4"),
+        ("pipeline", {}, {}, None),
+    ],
+)
+def test_split_frontend_defaults_to_one_openmp_thread(
+    monkeypatch: pytest.MonkeyPatch,
+    preprocessing_process: str,
+    written_env: dict[str, str],
+    pipeline_env: dict[str, str],
+    expected_omp: str | None,
+) -> None:
+    monkeypatch.setattr(qwen3_tts_config, "current_platform", CUDAOmniPlatform())
+    config = Qwen3TTSPipelineConfig(model_path="org/model", env_defaults=pipeline_env)
+    preprocessing = config.stage_named("preprocessing")
+    preprocessing.process = preprocessing_process
+    preprocessing.env = dict(written_env)
+
+    env_defaults = config.resolved_stage_env_defaults("preprocessing")
+
+    assert env_defaults.get("OMP_NUM_THREADS") == expected_omp
+    assert config.resolved_stage_env_defaults("tts_engine").get(
+        "OMP_NUM_THREADS"
+    ) == pipeline_env.get("OMP_NUM_THREADS")
+
+
+def test_split_frontend_leaves_openmp_to_a_sibling_stage_that_writes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(qwen3_tts_config, "current_platform", CUDAOmniPlatform())
+    config = Qwen3TTSPipelineConfig(model_path="org/model")
+    config.stage_named("preprocessing").process = "tts_frontend"
+    vocoder = config.stage_named("vocoder")
+    vocoder.process = "tts_frontend"
+    vocoder.env = {"OMP_NUM_THREADS": "4"}
+
+    assert "OMP_NUM_THREADS" not in config.resolved_stage_env_defaults("preprocessing")
+    assert config.resolved_stage_env_defaults("vocoder")["OMP_NUM_THREADS"] == "4"
+
+
+@pytest.mark.parametrize(
+    ("on_cpu_platform", "frontend_device"), [(True, None), (False, "cpu")]
+)
+def test_a_split_frontend_on_the_host_keeps_the_planned_openmp_share(
+    monkeypatch: pytest.MonkeyPatch,
+    on_cpu_platform: bool,
+    frontend_device: str | None,
+) -> None:
+    from sglang_omni.platforms.cpu import CPUOmniPlatform
+
+    platform = CPUOmniPlatform() if on_cpu_platform else CUDAOmniPlatform()
+    monkeypatch.setattr(qwen3_tts_config, "current_platform", platform)
+    config = Qwen3TTSPipelineConfig(model_path="org/model")
+    preprocessing = config.stage_named("preprocessing")
+    preprocessing.process = "tts_frontend"
+    preprocessing.factory = FactoryArgs(device=frontend_device)
+
+    assert "OMP_NUM_THREADS" not in config.resolved_stage_env_defaults("preprocessing")

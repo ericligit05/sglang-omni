@@ -120,6 +120,38 @@ class Qwen3TTSPipelineConfig(PipelineConfig):
         stages = {stage.name: stage for stage in self.stages}
         return stages["preprocessing"].process != stages["tts_engine"].process
 
+    def preprocessing_frontend_on_host(self) -> bool:
+        device = self.stage_named("preprocessing").factory.device
+        return current_platform.is_cpu() or (
+            device is not None and device.strip().lower().startswith("cpu")
+        )
+
+    def resolved_stage_env_defaults(self, stage_name: str) -> dict[str, str]:
+        env_defaults = super().resolved_stage_env_defaults(stage_name)
+        if (
+            stage_name == "preprocessing"
+            and self.preprocessing_in_own_process()
+            and not self.preprocessing_frontend_on_host()
+            and "OMP_NUM_THREADS" not in env_defaults
+        ):
+            process_name = stage_process_name(self.stage_named(stage_name))
+            # note (ericligit05): a value written on any stage of the process wins. Otherwise one
+            # OpenMP thread: with the frontend on an accelerator, its request workers run only small
+            # host ops, whose OpenMP teams spin for cores without raising throughput. A frontend on
+            # the host (the CPU platform or factory.device cpu) runs its encoders there and keeps
+            # the planned share.
+            if not any(
+                "OMP_NUM_THREADS" in stage.env
+                for stage in self.stages
+                if stage_process_name(stage) == process_name
+            ):
+                env_defaults["OMP_NUM_THREADS"] = "1"
+            else:
+                pass
+        else:
+            pass
+        return env_defaults
+
     def stage_factory_kwargs(self, stage_name: str) -> Qwen3TTSStageFactoryKwargs:
         kwargs: Qwen3TTSStageFactoryKwargs = {}
         # Note (Jiaxin Deng): outside the engine process the preprocessing stage
