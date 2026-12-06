@@ -358,3 +358,38 @@ def test_vocoder_shares_the_engine_speech_tokenizer_only_on_its_cache_entry(
         factory_kwargs["shares_engine_speech_tokenizer"]
         is shares_engine_speech_tokenizer
     )
+
+
+def test_default_places_preprocessing_by_platform() -> None:
+    from sglang_omni.platforms import current_platform
+
+    config = Qwen3TTSPipelineConfig(model_path="org/model")
+
+    assert config.preprocessing_in_own_process() is current_platform.is_cuda()
+    assert (
+        config.stage_factory_kwargs("preprocessing") == {"load_frontend": True}
+    ) is current_platform.is_cuda()
+
+
+@pytest.mark.parametrize(
+    ("preprocessing_process", "written_env", "expected_omp"),
+    [
+        ("tts_frontend", {}, "1"),
+        ("tts_frontend", {"OMP_NUM_THREADS": "4"}, "4"),
+        ("pipeline", {}, None),
+    ],
+)
+def test_split_frontend_defaults_to_one_openmp_thread(
+    preprocessing_process: str,
+    written_env: dict[str, str],
+    expected_omp: str | None,
+) -> None:
+    config = Qwen3TTSPipelineConfig(model_path="org/model")
+    preprocessing = config.stage_named("preprocessing")
+    preprocessing.process = preprocessing_process
+    preprocessing.env = dict(written_env)
+
+    env_defaults = config.resolved_stage_env_defaults("preprocessing")
+
+    assert env_defaults.get("OMP_NUM_THREADS") == expected_omp
+    assert "OMP_NUM_THREADS" not in config.resolved_stage_env_defaults("tts_engine")

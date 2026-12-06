@@ -33,6 +33,9 @@ from sglang_omni.utils.json import JsonValue
 _PKG = "sglang_omni.models.qwen3_tts"
 # CPU has no accelerator placement id.
 _DEFAULT_STAGE_GPU: int | None = None if current_platform.is_cpu() else 0
+# note (ericligit05): on CUDA the preprocessing stage runs in its own process with a CPU prompt frontend. In the
+# engine's process its request threads slow every decode step, and the frontend needs no GPU budget of its own.
+_DEFAULT_PREPROCESSING_PROCESS = "tts_frontend" if current_platform.is_cuda() else "pipeline"
 _QWEN3_TTS_CUSTOM_VARIANT_MARKERS = (
     "custom_voice",
     "customvoice",
@@ -86,7 +89,7 @@ class Qwen3TTSPipelineConfig(PipelineConfig):
     stages: list[StageConfig] = [
         StageConfig(
             name="preprocessing",
-            process="pipeline",
+            process=_DEFAULT_PREPROCESSING_PROCESS,
             factory_path=f"{_PKG}.stages.create_preprocessing_executor",
             # Note (Jiaxin Deng): no gpu declaration here. Sharing the engine's
             # process the stage holds no GPU budget of its own, and declaring one
@@ -119,6 +122,29 @@ class Qwen3TTSPipelineConfig(PipelineConfig):
     def preprocessing_in_own_process(self) -> bool:
         stages = {stage.name: stage for stage in self.stages}
         return stages["preprocessing"].process != stages["tts_engine"].process
+
+    def resolved_stage_env_defaults(self, stage_name: str) -> dict[str, str]:
+        env_defaults = super().resolved_stage_env_defaults(stage_name)
+        if (
+            stage_name == "preprocessing"
+            and self.preprocessing_in_own_process()
+            and "OMP_NUM_THREADS" not in env_defaults
+        ):
+            process_name = stage_process_name(self.stage_named(stage_name))
+            # note (ericligit05): a value written on any stage of the process wins. Otherwise one
+            # OpenMP thread: the frontend's request workers run small CPU ops whose OpenMP teams
+            # spin for cores without raising throughput.
+            if not any(
+                "OMP_NUM_THREADS" in stage.env
+                for stage in self.stages
+                if stage_process_name(stage) == process_name
+            ):
+                env_defaults["OMP_NUM_THREADS"] = "1"
+            else:
+                pass
+        else:
+            pass
+        return env_defaults
 
     def stage_factory_kwargs(self, stage_name: str) -> Qwen3TTSStageFactoryKwargs:
         kwargs: Qwen3TTSStageFactoryKwargs = {}

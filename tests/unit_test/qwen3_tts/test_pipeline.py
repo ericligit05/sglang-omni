@@ -11290,6 +11290,8 @@ def test_qwen3_tts_config_loads_frontend_only_outside_engine_process(
         raising=False,
     )
     config = Qwen3TTSPipelineConfig(model_path="model")
+    # The default places the frontend by platform; start from the colocated layout.
+    config.stage_named("preprocessing").process = "pipeline"
     assert Qwen3TTSPipelineConfig.process_local_edges() == frozenset()
     assert config.preprocessing_in_own_process() is False
     assert config.stage_factory_kwargs("preprocessing") == {}

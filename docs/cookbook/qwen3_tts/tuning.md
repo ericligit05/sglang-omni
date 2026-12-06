@@ -115,9 +115,9 @@ Leave coalescing disabled for latency-sensitive traffic or workloads where the a
 
 ## Process topology
 
-See [TTS Process Topology](../../basic_usage/tts_process_topology.md) for placement rules. The following recipe isolates Qwen3-TTS reference preprocessing.
+See [TTS Process Topology](../../basic_usage/tts_process_topology.md) for placement rules.
 
- By default all three stages share one process. Per-request reference preprocessing (speech-tokenizer encode, speaker embedding, prompt embedding) then competes with the AR scheduler and the vocoder for the same interpreter, which caps single-replica throughput once concurrency passes ~32. Moving the preprocessing stage to its own process removes that contention: the stage loads a prompt-only frontend (embedding tables, text projection, predictor codec embeddings, speaker encoder) plus the speech tokenizer, together about 2.2 GB of GPU memory for the extra process on a 1.7B checkpoint, and ships the prepared prompt tensors to the engine through the payload. Every GPU stage must then declare a memory fraction, and the engine's static fraction has to agree with the one it declares:
+On CUDA the preprocessing stage runs in its own process by default. In the engine's process, per-request reference preprocessing (speech-tokenizer encode, speaker embedding, prompt embedding) shares the interpreter with the AR scheduler and the vocoder and slows every decode step, which caps single-replica throughput once concurrency passes ~32. The separate process loads a prompt-only frontend (embedding tables, text projection, predictor codec embeddings, speaker encoder) plus the speech tokenizer on the CPU, runs with one OpenMP thread unless `OMP_NUM_THREADS` is set for the stage, and ships the prepared prompt tensors to the engine through the payload, so it needs no GPU memory fraction. `--preprocessing.process pipeline` restores the single-process layout, which other platforms and the measured MPS-DP profiles keep. To run the frontend on the GPU instead, at about 2.2 GB for the extra process on a 1.7B checkpoint, every GPU stage declares a memory fraction and the engine's static fraction has to agree with the one it declares:
 
 ```bash
 sgl-omni serve \

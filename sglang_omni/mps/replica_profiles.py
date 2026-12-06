@@ -87,6 +87,7 @@ REPLICA_PROFILES: tuple[ReplicaProfile, ...] = (
             "stages.tts_engine.engine.max_total_tokens": 32768,
             "stages.vocoder.gpu_memory_fraction": 0.0178,
             "stages.vocoder.process": "vocoder",
+            "stages.preprocessing.process": "pipeline",
         },
     ),
     ReplicaProfile(
@@ -104,6 +105,7 @@ REPLICA_PROFILES: tuple[ReplicaProfile, ...] = (
             "stages.tts_engine.engine.max_total_tokens": 32768,
             "stages.vocoder.gpu_memory_fraction": 0.0178,
             "stages.vocoder.process": "vocoder",
+            "stages.preprocessing.process": "pipeline",
         },
     ),
     ReplicaProfile(
@@ -309,6 +311,7 @@ REPLICA_PROFILES: tuple[ReplicaProfile, ...] = (
             "stages.tts_engine.engine.max_total_tokens": 32768,
             "stages.vocoder.gpu_memory_fraction": 0.0227,
             "stages.vocoder.process": "vocoder",
+            "stages.preprocessing.process": "pipeline",
         },
     ),
     # note (Jiaxin Deng): as on the RTX 4090 D, the B200 caps lost to the model's own config here; the engine's own 64 running requests and no queue cap beat it.
@@ -373,6 +376,7 @@ REPLICA_PROFILES: tuple[ReplicaProfile, ...] = (
             "stages.tts_engine.engine.max_total_tokens": 93217,
             "stages.vocoder.gpu_memory_fraction": 0.0646,
             "stages.vocoder.process": "vocoder",
+            "stages.preprocessing.process": "pipeline",
         },
     ),
 )

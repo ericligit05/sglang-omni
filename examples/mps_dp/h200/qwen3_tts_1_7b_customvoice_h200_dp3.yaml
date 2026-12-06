@@ -6,6 +6,8 @@ config_cls: Qwen3TTSPipelineConfig
 model_path: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
 mps: 'on'
 stages:
+  preprocessing:
+    process: pipeline
   tts_engine:
     gpu: 0
     gpu_memory_fraction: 0.2421
