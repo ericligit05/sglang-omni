@@ -113,6 +113,31 @@ def serial_window_frames(
     return tuple(frames)
 
 
+def warm_eager_decoder(
+    model: torch.nn.Module,
+    *,
+    device: torch.device,
+    max_rows: int,
+    window_frames: tuple[int, ...],
+) -> int:
+    """Run the eager decoder once per serving window shape, at one row and at
+    max_rows, before serving; returns the number of forwards run."""
+    quantizers = int(model.config.num_quantizers)
+    rows_options = tuple(dict.fromkeys((max(int(max_rows), 1), 1)))
+    count = 0
+    with torch.inference_mode():
+        for rows in rows_options:
+            for frames in sorted(window_frames, reverse=True):
+                model(
+                    torch.zeros(
+                        rows, quantizers, frames, dtype=torch.long, device=device
+                    )
+                )
+                count += 1
+    torch.get_device_module(device).synchronize(device)
+    return count
+
+
 def window_graph_keys(
     stream_chunk_size: int,
     left_context_size: int,
@@ -1579,6 +1604,27 @@ def create_code2wav_scheduler(
             json.dumps(
                 cuda_graph_runner.stats(), sort_keys=True, separators=(",", ":")
             ),
+        )
+    else:
+        pass
+    if cuda_graph_runner is None and concrete_device.type != "cpu":
+        # note (ericligit05): with no graph runner every window decodes eagerly.
+        # On MI350X, Qwen3-Omni serving ran about twice as fast on repeat passes
+        # when the decoder had run these window shapes once at startup, the same
+        # forwards a graph build makes before it captures.
+        started = time.perf_counter()
+        count = warm_eager_decoder(
+            model,
+            device=concrete_device,
+            max_rows=max_replay_rows,
+            window_frames=serial_window_frames(
+                stream_chunk_size, left_context_size, initial_codec_chunk_frames
+            ),
+        )
+        logger.info(
+            "Code2Wav eager decoder warmed with %d window shapes in %.1f s",
+            count,
+            time.perf_counter() - started,
         )
     else:
         pass

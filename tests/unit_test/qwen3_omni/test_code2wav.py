@@ -1550,3 +1550,46 @@ def test_slot_graphs_and_capture_slots_stop_at_the_codec_slot_count(
     assert (len(scheduler.codec_pool.scratch_slots), slot_graph_rows) == (
         (2, {1, 2}) if enable_cuda_graph else (0, set())
     )
+
+
+def test_warm_eager_decoder_runs_every_window_at_one_row_and_max_rows() -> None:
+    """Each serving window length runs once at max_replay_rows and once at one
+    row, longest first, under inference mode."""
+    seen = []
+
+    class RecordingModel(torch.nn.Module):
+        config = SimpleNamespace(num_quantizers=16)
+
+        def forward(self, codes: torch.Tensor) -> torch.Tensor:
+            seen.append((tuple(codes.shape), codes.dtype, torch.is_inference_mode_enabled()))
+            return codes
+
+    count = code2wav_scheduler.warm_eager_decoder(
+        RecordingModel(),
+        device=torch.device("cpu"),
+        max_rows=8,
+        window_frames=code2wav_scheduler.serial_window_frames(10, 25),
+    )
+
+    assert count == 8
+    assert [shape for shape, _, _ in seen] == [
+        (8, 16, 35), (8, 16, 30), (8, 16, 20), (8, 16, 10),
+        (1, 16, 35), (1, 16, 30), (1, 16, 20), (1, 16, 10),
+    ]
+    assert all(dtype == torch.long and inference for _, dtype, inference in seen)
+
+
+def test_qwen_code2wav_factory_skips_the_eager_warmup_on_cpu(monkeypatch) -> None:
+    model = FactoryModel()
+    monkeypatch.setattr(
+        code2wav_scheduler, "load_code2wav_model", lambda *a, **k: model
+    )
+
+    def unexpected_warmup(*args, **kwargs):
+        raise AssertionError("a CPU decoder has nothing to warm")
+
+    monkeypatch.setattr(code2wav_scheduler, "warm_eager_decoder", unexpected_warmup)
+
+    scheduler = code2wav_scheduler.create_code2wav_scheduler("dummy", device="cpu")
+
+    assert scheduler.cuda_graph_runner is None
