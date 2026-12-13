@@ -8,6 +8,7 @@ import contextlib
 import json
 import logging
 import math
+import os
 import queue
 import threading
 import time
@@ -176,6 +177,8 @@ class Qwen3TTSSGLangRequestData(SGLangARRequestData):
     subtalker_sampling_seed: int = field(default_factory=new_qwen3_tts_sampling_seed)
     engine_start_s: float = 0.0
     decode_prep_epoch: int | None = None
+    proto_pending: list[torch.Tensor] = field(default_factory=list)
+    proto_generated: int = 0
 
 
 @dataclass
@@ -2122,6 +2125,8 @@ def make_qwen3_tts_scheduler_adapters(
         return apply_sglang_qwen3_tts_result(data.stage_payload, data)
 
     handed_off_event: torch.Event | None = None
+    _EVERY = int(os.environ.get("QTTS_STREAM_EVERY", "1"))
+    _EAGER = int(os.environ.get("QTTS_STREAM_EAGER", "8"))
 
     def stream_output_builder(
         request_id: str,
@@ -2154,6 +2159,69 @@ def make_qwen3_tts_scheduler_adapters(
             )
         else:
             pass
+        # PROTOTYPE (diagnostic): hold rows and send them every _EVERY frames once _EAGER frames went out.
+        if _EVERY > 1:
+            data.proto_pending.append(codes)
+            data.proto_generated += int(codes.shape[0])
+            if data.proto_generated > _EAGER and (data.proto_generated - _EAGER) % _EVERY != 0:
+                return []
+            else:
+                pass
+            codes = take_pending(data)
+            if codes is None:
+                return []
+            else:
+                pass
+        else:
+            pass
+        return chunk_messages(request_id, data, codes, params)
+
+    def take_pending(data: Qwen3TTSSGLangRequestData) -> torch.Tensor | None:
+        pending = data.proto_pending
+        if not pending:
+            return None
+        else:
+            pass
+        data.proto_pending = []
+        if len(pending) == 1:
+            return pending[0]
+        else:
+            pass
+        codes = torch.cat(pending, dim=0)
+        if has_device_streams(codes.device):
+            data.codes_ready_event = torch.get_device_module(codes.device).Event()
+            data.codes_ready_event.record()
+        else:
+            pass
+        return codes
+
+    def flush(request_id: str, data: Qwen3TTSSGLangRequestData) -> list[OutgoingMessage]:
+        params = data.stage_payload.request.params
+        if (
+            _EVERY <= 1
+            or not data.stream_codec_output
+            or not isinstance(params, dict)
+            or not params.get("stream")
+        ):
+            return []
+        else:
+            pass
+        codes = take_pending(data)
+        if codes is None:
+            return []
+        else:
+            pass
+        return chunk_messages(request_id, data, codes, params)
+
+    stream_output_builder.flush = flush
+
+    def chunk_messages(
+        request_id: str,
+        data: Qwen3TTSSGLangRequestData,
+        codes: torch.Tensor,
+        params: dict,
+    ) -> list[OutgoingMessage]:
+        nonlocal handed_off_event
 
         metadata: dict[str, object] = {
             "modality": "audio_codes",
